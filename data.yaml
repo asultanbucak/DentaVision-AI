@@ -1,0 +1,20 @@
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 14
+names:
+  0: BDR
+  1: Bridge
+  2: Cap
+  3: Caries
+  4: Distoangular impaction
+  5: Filling
+  6: Horizontal Impaction
+  7: Missing Teeth
+  8: Mixed Dentition
+  9: Normal Teeth
+  10: Periodontities
+  11: Rootcanel
+  12: Unerupted Wisdom Teeth
+  13: apical abscss
