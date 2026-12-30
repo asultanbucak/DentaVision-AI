@@ -1,5 +1,7 @@
 import base64
 import io
+import json
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -34,6 +36,22 @@ def resim_goster(goruntu) -> None:
 
 def sayfaya_git(sayfa: str) -> None:
     st.session_state.sayfa = sayfa
+
+
+def dosya_indir(icerik: str, dosya_adi: str) -> None:
+    veri = base64.b64encode(icerik.encode("utf-8")).decode()
+    components.html(f"""<script>
+    // {time.time_ns()}
+    const bayt = Uint8Array.from(atob("{veri}"), c => c.charCodeAt(0));
+    const belge = window.parent.document;
+    const bag = belge.createElement("a");
+    bag.href = window.parent.URL.createObjectURL(new Blob([bayt], {{type: "text/html"}}));
+    bag.download = {json.dumps(dosya_adi)};
+    belge.body.appendChild(bag);
+    bag.click();
+    bag.remove();
+    window.parent.setTimeout(() => window.parent.URL.revokeObjectURL(bag.href), 60000);
+    </script>""", height=0)
 
 
 LOGO = base64.b64encode((KLASOR / "logo.svg").read_bytes()).decode() if (KLASOR / "logo.svg").exists() else ""
@@ -320,10 +338,11 @@ else:
                               guven_esigi=GUVEN_ESIGI)
                 rapor_html = rapor.olustur()
                 st.write("")
-                st.download_button("⬇️  Raporu indir", rapor_html.encode("utf-8"),
-                                   file_name=rapor.dosyaAdi(), mime="text/html")
+                indir = st.button("⬇️  Raporu indir")
                 h(f'<div class="dosya-adi">{rapor.dosyaAdi()}</div>'
                   '<div class="yasal">Rapor HTML dosyası olarak iner. Tarayıcıda açıp <b>Yazdır → PDF olarak kaydet</b> '
                   'ile PDF\'ye çevirebilirsiniz.</div>')
+                if indir:
+                    dosya_indir(rapor_html, rapor.dosyaAdi())
         with sag:
             components.html(rapor_html, height=920, scrolling=True)
