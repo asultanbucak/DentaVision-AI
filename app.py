@@ -38,14 +38,14 @@ def sayfaya_git(sayfa: str) -> None:
     st.session_state.sayfa = sayfa
 
 
-def dosya_indir(icerik: str, dosya_adi: str) -> None:
-    veri = base64.b64encode(icerik.encode("utf-8")).decode()
+def dosya_indir(icerik: bytes, dosya_adi: str, tur: str) -> None:
+    veri = base64.b64encode(icerik).decode()
     components.html(f"""<script>
     // {time.time_ns()}
     const bayt = Uint8Array.from(atob("{veri}"), c => c.charCodeAt(0));
     const belge = window.parent.document;
     const bag = belge.createElement("a");
-    bag.href = window.parent.URL.createObjectURL(new Blob([bayt], {{type: "text/html"}}));
+    bag.href = window.parent.URL.createObjectURL(new Blob([bayt], {{type: "{tur}"}}));
     bag.download = {json.dumps(dosya_adi)};
     belge.body.appendChild(bag);
     bag.click();
@@ -339,10 +339,17 @@ else:
                 rapor_html = rapor.olustur()
                 st.write("")
                 indir = st.button("⬇️  Raporu indir")
-                h(f'<div class="dosya-adi">{rapor.dosyaAdi()}</div>'
-                  '<div class="yasal">Rapor HTML dosyası olarak iner. Tarayıcıda açıp <b>Yazdır → PDF olarak kaydet</b> '
-                  'ile PDF\'ye çevirebilirsiniz.</div>')
+                indir_pdf = st.button("📕  PDF olarak kaydet")
+                h(f'<div class="dosya-adi">{Path(rapor.dosyaAdi()).stem}</div>'
+                  '<div class="yasal"><b>Raporu indir</b> tarayıcıda açılan HTML dosyasını, <b>PDF olarak kaydet</b> '
+                  'yazdırmaya hazır PDF dosyasını indirir.</div>')
                 if indir:
-                    dosya_indir(rapor_html, rapor.dosyaAdi())
+                    dosya_indir(rapor_html.encode("utf-8"), rapor.dosyaAdi(), "text/html")
+                if indir_pdf:
+                    pdf, hata = hy.hataYakala(rapor.pdfOlustur, HataTuru.PDF_OLUSTURULAMADI, "PDF oluşturulamadı.")
+                    if hata:
+                        st.error(f"**{hata.hataTuru.value}:** {hata.mesaj}")
+                    else:
+                        dosya_indir(pdf, rapor.dosyaAdi("pdf"), "application/pdf")
         with sag:
             components.html(rapor_html, height=920, scrolling=True)

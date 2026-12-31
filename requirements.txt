@@ -3,3 +3,4 @@ ultralytics==8.4.239
 opencv-python
 pillow
 numpy
+fpdf2>=2.8.3,<3

@@ -14,6 +14,8 @@ from typing import Callable, ClassVar, Optional
 
 import cv2
 import numpy as np
+from fpdf import FPDF
+from fpdf.pattern import LinearGradient
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
 
@@ -88,6 +90,7 @@ class HataTuru(Enum):
     ANALIZ_BASARISIZ = "Analiz başarısızlığı"
     YETKI_YOK = "Yetkisiz işlem"
     MODEL_YOK = "Model bulunamadı"
+    PDF_OLUSTURULAMADI = "PDF oluşturulamadı"
     MODEL_UYUMSUZ = "Model yüklenemedi"
 
 
@@ -454,11 +457,11 @@ class Rapor:
             sayim[b.kategori] = sayim.get(b.kategori, 0) + 1
         return sayim
 
-    def dosyaAdi(self) -> str:
+    def dosyaAdi(self, uzanti: str = "html") -> str:
         cevir = str.maketrans("çÇğĞıİöÖşŞüÜâÂ", "cCgGiIoOsSuUaA")
         ad = (self.hasta_adi.strip() or "Hasta").translate(cevir)
         ad = "_".join("".join(c if c.isalnum() else " " for c in ad).split()) or "Hasta"
-        return f"DentaVision_Rapor_{ad}_{self.tarih:%d-%m-%Y}.html"
+        return f"DentaVision_Rapor_{ad}_{self.tarih:%d-%m-%Y}.{uzanti}"
 
     def olustur(self) -> str:
         e = html.escape
@@ -530,3 +533,226 @@ Tespit edilmeyen bulgular mevcut olabilir. Nihai klinik değerlendirme hekime ai
 Akademik prototip; klinik kullanım için bağımsız doğrulama gerekir.</div>
 <div class="imza"><div>Hekim değerlendirmesi</div><div>İmza</div></div>
 </div></div></body></html>"""
+
+    def pdfOlustur(self) -> bytes:
+        return _RaporPDF(self).uret()
+
+
+class _RaporPDF(FPDF):
+    KENAR: ClassVar[float] = 14.0
+    ALT_SINIR: ClassVar[float] = 283.0
+    SATIR: ClassVar[float] = 7.6
+    MIN_RESIM: ClassVar[float] = 70.0
+    SUTUNLAR: ClassVar[list[tuple[str, float]]] = [
+        ("No", 14), ("Bulgu", 62), ("Kategori", 52), ("Güven skoru", 30), ("Düzey", 24)]
+    DUZEY_RENK: ClassVar[dict[str, str]] = {"Yüksek": "#0F8A6A", "Orta": "#B7791F", "Düşük": "#C53040"}
+
+    def __init__(self, rapor: Rapor):
+        super().__init__(format="A4")
+        self.rapor = rapor
+        klasor = Path(__file__).resolve().parent / "fonts"
+        self.add_font("Rapor", "", str(klasor / "LiberationSans-Regular.ttf"))
+        self.add_font("Rapor", "B", str(klasor / "LiberationSans-Bold.ttf"))
+        self.set_auto_page_break(False)
+        self.set_margins(self.KENAR, self.KENAR, self.KENAR)
+        self.genislik = self.w - 2 * self.KENAR
+        self.set_title(f"DentaVision AI Raporu - {rapor.hasta_adi.strip() or rapor.rontgen_adi}")
+        self.set_lang("tr")
+
+    def footer(self) -> None:
+        self.set_y(-10)
+        self._yazi(8, "#7FA3BF")
+        self.cell(0, 5, f"Sayfa {self.page_no()} / {{nb}}", align="R")
+
+    def _desteklenmeyen(self, metin: str) -> str:
+        harfler = self.fonts["raporB"].cmap
+        return "".join(sorted({c for c in metin if ord(c) not in harfler}))
+
+    def _yazi(self, boyut: float, renk: str, kalin: bool = False) -> None:
+        self.set_font("Rapor", "B" if kalin else "", boyut)
+        self.set_text_color(*_hex_rgb(renk))
+
+    def _kutu(self, x: float, y: float, w: float, h: float, dolgu: str, cizgi: str, yaricap: float = 2.5) -> None:
+        self.set_fill_color(*_hex_rgb(dolgu))
+        self.set_draw_color(*_hex_rgb(cizgi))
+        self.rect(x, y, w, h, style="DF", round_corners=True, corner_radius=yaricap)
+
+    def _yer_ac(self, yukseklik: float) -> bool:
+        if self.y + yukseklik <= self.ALT_SINIR:
+            return False
+        self.add_page()
+        self.set_y(self.KENAR)
+        return True
+
+    def _baslik(self, metin: str, devami: float = 0) -> None:
+        self._yer_ac(12 + devami)
+        y = self.y + 4
+        self.set_fill_color(*_hex_rgb("#36D7F2"))
+        self.rect(self.KENAR, y, 1.1, 5.5, style="F")
+        self.set_xy(self.KENAR + 3, y)
+        self._yazi(12, "#0A2040", True)
+        self.cell(0, 5.5, metin)
+        self.set_y(y + 8)
+
+    def _ust_bant(self) -> None:
+        with self.use_pattern(LinearGradient(0, 0, self.w, 0, colors=["#0A2040", "#0D5690"])):
+            self.rect(0, 0, self.w, 34, style="F")
+        self.set_xy(self.KENAR, 7)
+        self._yazi(8, "#36D7F2", True)
+        self.set_char_spacing(1.2)
+        self.cell(0, 4, "ÖN DEĞERLENDİRME RAPORU")
+        self.set_char_spacing(0)
+        self.set_xy(self.KENAR, 13)
+        self._yazi(22, "#FFFFFF", True)
+        self.cell(self.get_string_width("DentaVision ") + 0.5, 9, "DentaVision ")
+        self._yazi(22, "#36D7F2", True)
+        self.cell(0, 9, "AI")
+        self.set_xy(self.KENAR, 24)
+        self._yazi(10, "#D6F3FF")
+        self.cell(0, 5, "Yapay zekâ destekli diş röntgeni analiz sistemi")
+        self.set_y(39)
+
+    def _bilgiler(self) -> None:
+        r = self.rapor
+        alanlar = [("HASTA", r.hasta_adi.strip() or "Belirtilmedi"), ("HEKİM", r.kullanici.ad.strip() or "Belirtilmedi"),
+                   ("TARİH", r.tarih.strftime("%d.%m.%Y %H:%M")), ("RÖNTGEN", "".join("?" if self._desteklenmeyen(c) else c for c in r.rontgen_adi))]
+        ara, y = 3.0, self.y
+        w = (self.genislik - 3 * ara) / 4
+        self._yazi(10, "#0A2040", True)
+        satirlar = [self.multi_cell(w - 6, 4.6, d, align="L", dry_run=True, output="LINES")[:6] for _, d in alanlar]
+        yukseklik = 11 + 4.6 * max(len(s) for s in satirlar)
+        for i, ((ad, _), metin) in enumerate(zip(alanlar, satirlar)):
+            x = self.KENAR + i * (w + ara)
+            self._kutu(x, y, w, yukseklik, "#F1F7FC", "#DCE8F2")
+            self.set_xy(x + 3, y + 2.5)
+            self._yazi(7.5, "#4A6580", True)
+            self.cell(w - 6, 4, ad)
+            self._yazi(10, "#0A2040", True)
+            for j, satir in enumerate(metin):
+                self.set_xy(x + 3, y + 7.5 + 4.6 * j)
+                self.cell(w - 6, 4.6, satir)
+        self.set_y(y + yukseklik)
+
+    def _resim(self, kalan_icerik: float) -> None:
+        with Image.open(io.BytesIO(self.rapor.isaretli_png)) as kaynak:
+            resim = kaynak.convert("RGB")
+        resim.thumbnail((2400, 2400))
+        tampon = io.BytesIO()
+        resim.save(tampon, format="JPEG", quality=92)
+        oran = resim.height / resim.width
+        bos = self.ALT_SINIR - self.y - 12
+        en_fazla = bos - kalan_icerik
+        if en_fazla < min(self.MIN_RESIM, self.genislik * oran):
+            en_fazla = min(bos, 125.0)
+        yukseklik = min(self.genislik * oran, en_fazla)
+        genislik = yukseklik / oran
+        self._baslik("İşaretli röntgen")
+        self.image(tampon, x=(self.w - genislik) / 2, y=self.y, w=genislik, h=yukseklik)
+        self.set_y(self.y + yukseklik)
+
+    def _ozet(self) -> None:
+        ozet = self.rapor.ozet()
+        self._baslik("Özet", 8)
+        if not ozet:
+            self._yazi(9.5, "#0A2040")
+            self.multi_cell(0, 5, "Bulgu tespit edilmedi. Bu sonuç, bulgu olmadığı veya hastanın sağlıklı olduğu "
+                                  "anlamına gelmez.", new_x="LMARGIN", new_y="NEXT")
+            return
+        x, y = self.KENAR, self.y
+        for kategori, sayi in ozet.items():
+            metin = f"{sayi}  {kategori}"
+            self._yazi(9, "#0A2040", True)
+            w = self.get_string_width(metin) + 12
+            if x + w > self.w - self.KENAR:
+                x, y = self.KENAR, y + 9
+            self._kutu(x, y, w, 7, "#F1F7FC", "#DCE8F2", 3.4)
+            self.set_fill_color(*_hex_rgb(KATEGORILER.get(kategori, {"renk": "#8FA6BF"})["renk"]))
+            self.rect(x + 3.5, y + 2.2, 2.6, 2.6, style="F")
+            self.set_xy(x + 7, y)
+            self.cell(w - 7, 7, metin)
+            x += w + 2.5
+        self.set_y(y + 7)
+
+    def _tablo_basi(self) -> None:
+        self.set_fill_color(*_hex_rgb("#0A2040"))
+        self._yazi(9, "#FFFFFF", True)
+        self.set_x(self.KENAR)
+        for ad, w in self.SUTUNLAR:
+            self.cell(w, self.SATIR, f" {ad}", fill=True)
+        self.set_y(self.y + self.SATIR)
+
+    def _tablo(self) -> None:
+        bulgular = self.rapor.bulgular
+        self._baslik(f"Bulgular ({len(bulgular)})", 2 * self.SATIR)
+        if not bulgular:
+            self._yazi(9.5, "#0A2040")
+            self.cell(0, 5, "Listelenecek bulgu yok.")
+            self.set_y(self.y + 5)
+            return
+        self._tablo_basi()
+        for i, b in enumerate(bulgular):
+            if self._yer_ac(self.SATIR):
+                self._tablo_basi()
+            y = self.y
+            self.set_fill_color(*_hex_rgb("#F1F7FC" if i % 2 else "#FFFFFF"))
+            self.set_draw_color(*_hex_rgb("#E3ECF4"))
+            self.rect(self.KENAR, y, self.genislik, self.SATIR, style="F")
+            self.line(self.KENAR, y + self.SATIR, self.KENAR + self.genislik, y + self.SATIR)
+            self.set_x(self.KENAR)
+            for (ad, w), deger in zip(self.SUTUNLAR, [str(b.no), b.ad, b.kategori, b.yuzde, b.guvenDuzeyi]):
+                self._yazi(9.5, self.DUZEY_RENK[b.guvenDuzeyi] if ad == "Düzey" else "#0A2040", ad in ("Bulgu", "Düzey"))
+                if ad == "Bulgu":
+                    self.set_fill_color(*_hex_rgb(b.renk))
+                    self.rect(self.x + 1.2, y + 2.5, 2.6, 2.6, style="F")
+                    self.set_x(self.x + 4.5)
+                    w -= 4.5
+                self.cell(w, self.SATIR, f" {deger}")
+            self.set_y(y + self.SATIR)
+
+    def _metin_kutusu(self, metin: str, yazi: str, dolgu: str, cizgi: str) -> None:
+        self._yazi(8.5, yazi)
+        satirlar = self.multi_cell(self.genislik - 8, 4.4, metin, align="L", dry_run=True, output="LINES")
+        yukseklik = 4.4 * len(satirlar) + 5
+        self._yer_ac(yukseklik + 4)
+        y = self.y + 4
+        self._kutu(self.KENAR, y, self.genislik, yukseklik, dolgu, cizgi)
+        self.set_xy(self.KENAR + 4, y + 2.5)
+        self.multi_cell(self.genislik - 8, 4.4, metin, align="L")
+        self.set_y(y + yukseklik)
+
+    def _imza(self) -> None:
+        self._yer_ac(20)
+        y = self.y + 14
+        self.set_draw_color(*_hex_rgb("#AAC5D7"))
+        self._yazi(9, "#33506B", True)
+        w = self.genislik * 0.4
+        for x, metin in ((self.KENAR, "Hekim değerlendirmesi"), (self.w - self.KENAR - w, "İmza")):
+            self.line(x, y, x + w, y)
+            self.set_xy(x, y + 1)
+            self.cell(w, 5, metin)
+
+    def uret(self) -> bytes:
+        r = self.rapor
+        if self._desteklenmeyen(r.hasta_adi.strip() + r.kullanici.ad.strip()):
+            raise DentaVisionHatasi(
+                HataTuru.PDF_OLUSTURULAMADI,
+                "Hasta veya hekim adındaki bazı karakterler PDF'de gösterilemiyor. Adı Latin harfleriyle yazın "
+                "veya 'Raporu indir' ile HTML raporunu kullanın.")
+        dusuk = sum(1 for b in r.bulgular if b.guvenDuzeyi == "Düşük")
+        self.add_page()
+        self._ust_bant()
+        self._bilgiler()
+        self._resim(80 + (len(r.bulgular) + 1) * self.SATIR + (14 if dusuk else 0) + (9 if len(r.ozet()) > 3 else 0))
+        self._ozet()
+        self._tablo()
+        if dusuk:
+            self._metin_kutusu(f"{dusuk} bulgu düşük güvenle tespit edildi; bu bulgular kesin değildir ve hekim "
+                               "tarafından dikkatle değerlendirilmelidir.", "#7A4A00", "#FFF4E5", "#FFB45B")
+        self._metin_kutusu(
+            f"Model: {r.model_bilgisi} · Güven eşiği: {f'{r.guven_esigi:.2f}'.replace('.', ',')}\n"
+            "Bu rapor yapay zekâ tarafından üretilmiş bir ön değerlendirmedir; kesin tanı içermez. Güven skoru modelin "
+            "kendi tahminine verdiği puandır; hastalık olasılığı değildir. Tespit edilmeyen bulgular mevcut olabilir. "
+            "Nihai klinik değerlendirme hekime aittir. Akademik prototip; klinik kullanım için bağımsız doğrulama "
+            "gerekir.", "#33506B", "#F1F7FC", "#DCE8F2")
+        self._imza()
+        return bytes(self.output())
