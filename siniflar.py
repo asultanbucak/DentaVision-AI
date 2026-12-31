@@ -543,6 +543,7 @@ class _RaporPDF(FPDF):
     ALT_SINIR: ClassVar[float] = 283.0
     SATIR: ClassVar[float] = 7.6
     MIN_RESIM: ClassVar[float] = 70.0
+    GORUNMEZ: ClassVar[str] = "\u200c\u200d\u200e\u200f\ufe0e\ufe0f\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
     SUTUNLAR: ClassVar[list[tuple[str, float]]] = [
         ("No", 14), ("Bulgu", 62), ("Kategori", 52), ("Güven skoru", 30), ("Düzey", 24)]
     DUZEY_RENK: ClassVar[dict[str, str]] = {"Yüksek": "#0F8A6A", "Orta": "#B7791F", "Düşük": "#C53040"}
@@ -553,6 +554,8 @@ class _RaporPDF(FPDF):
         klasor = Path(__file__).resolve().parent / "fonts"
         self.add_font("Rapor", "", str(klasor / "LiberationSans-Regular.ttf"))
         self.add_font("Rapor", "B", str(klasor / "LiberationSans-Bold.ttf"))
+        self.add_font("Emoji", "B", str(klasor / "NotoEmoji-Bold.ttf"))
+        self.set_fallback_fonts(["Emoji"], exact_match=False)
         self.set_auto_page_break(False)
         self.set_margins(self.KENAR, self.KENAR, self.KENAR)
         self.genislik = self.w - 2 * self.KENAR
@@ -565,8 +568,9 @@ class _RaporPDF(FPDF):
         self.cell(0, 5, f"Sayfa {self.page_no()} / {{nb}}", align="R")
 
     def _desteklenmeyen(self, metin: str) -> str:
-        harfler = self.fonts["raporB"].cmap
-        return "".join(sorted({c for c in metin if ord(c) not in harfler}))
+        yazi_tipleri = [self.fonts[ad].cmap for ad in ("raporB", "emojiB")]
+        return "".join(sorted({c for c in metin if c not in self.GORUNMEZ
+                               and not any(ord(c) in harfler for harfler in yazi_tipleri)}))
 
     def _yazi(self, boyut: float, renk: str, kalin: bool = False) -> None:
         self.set_font("Rapor", "B" if kalin else "", boyut)
@@ -614,8 +618,10 @@ class _RaporPDF(FPDF):
 
     def _bilgiler(self) -> None:
         r = self.rapor
+        rontgen_adi = "".join("?" if self._desteklenmeyen(c) else c for c in r.rontgen_adi)
         alanlar = [("HASTA", r.hasta_adi.strip() or "Belirtilmedi"), ("HEKİM", r.kullanici.ad.strip() or "Belirtilmedi"),
-                   ("TARİH", r.tarih.strftime("%d.%m.%Y %H:%M")), ("RÖNTGEN", "".join("?" if self._desteklenmeyen(c) else c for c in r.rontgen_adi))]
+                   ("TARİH", r.tarih.strftime("%d.%m.%Y %H:%M")), ("RÖNTGEN", rontgen_adi)]
+        alanlar = [(ad, "".join(c for c in deger if c not in self.GORUNMEZ)) for ad, deger in alanlar]
         ara, y = 3.0, self.y
         w = (self.genislik - 3 * ara) / 4
         self._yazi(10, "#0A2040", True)
