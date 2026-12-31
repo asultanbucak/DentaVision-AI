@@ -61,7 +61,9 @@ def _hex_rgb(renk: str) -> tuple[int, int, int]:
 
 def font_yukle(boyut: int) -> ImageFont.ImageFont:
     adaylar = [
+        str(Path(__file__).resolve().parent / "fonts" / "LiberationSans-Bold.ttf"),
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/Library/Fonts/Arial Bold.ttf",
