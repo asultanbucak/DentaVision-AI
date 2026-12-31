@@ -120,7 +120,7 @@ Sistem aşağıdaki çalışma mantığına sahiptir:
 
 1. Kullanıcı bir röntgen yükler veya örnek röntgenlerden birini seçer.
 2. Dosyanın uzantısı, boyutu, gerçek formatı ve çözünürlüğü kontrol edilir.
-3. Görüntünün çözünürlüğü, netliği ve gri tonlu olup olmadığı değerlendirilir.
+3. Görüntünün çözünürlüğü, netliği, gri tonlu olup olmadığı ve panoramik röntgene benzeyip benzemediği değerlendirilir.
 4. Görüntü YOLOv8s modeline gönderilir.
 5. Güven skoru 0,30 ve üzerinde olan tahminler alınır.
 6. Çakışan kutular NMS ile elenir.
@@ -258,10 +258,11 @@ Bu skor modelin kendi tahminine verdiği puandır. Hastalık olasılığı veya 
 | 25 MB'tan büyük dosya                        | Reddedilir                                                   |
 | 40 megapikselden büyük görüntü               | Belleği zorlamaması için açılmadan reddedilir                |
 | Düşük çözünürlük, bulanıklık, renkli görüntü | Uyarı verilir, kullanıcı isterse devam eder                  |
+| Panoramik röntgene benzemeyen görüntü        | Uyarı verilir, kullanıcı isterse devam eder                  |
 | `best.pt` eksik, bozuk veya farklı bir model | Açıklayıcı hata mesajı gösterilir                            |
 | Bulgu tespit edilmemesi                      | Bunun hastanın sağlıklı olduğu anlamına gelmediği belirtilir |
 
-Kalite kontrolü yalnızca görüntünün teknik özelliklerine bakar. Yüklenen dosyanın gerçekten bir diş röntgeni olduğunu anlayan bir model içermez.
+Benzerlik kontrolü, `best.pt` modelinin görüntüden çıkardığı özellikleri küçük bir sınıflandırıcıyla (`rontgen_kontrol.npz`) değerlendirir. Otomatik bir tahmindir; dosyanın gerçekten bir diş röntgeni olduğunu garanti etmez ve seyrek de olsa gerçek bir röntgende uyarı verebilir. `best.pt` yeniden eğitilirse kontrol devre dışı kalır; yeniden etkinleştirmek için `python rontgen_kontrol.py --diger <röntgen olmayan fotoğrafların klasörü>` çalıştırılmalıdır.
 
 ---
 
@@ -323,6 +324,8 @@ DentaVision-AI/
 ├── app.py                   # Streamlit arayüzü
 ├── siniflar.py              # Projenin sınıfları
 ├── egitim.py                # Eğitim ve test kodu
+├── rontgen_kontrol.py       # Röntgene benzerlik kontrolünün eğitimi
+├── rontgen_kontrol.npz      # Eğitilmiş benzerlik kontrolü
 ├── best.pt                  # Eğitilmiş model
 ├── data.yaml                # Veri seti yolları ve sınıf adları
 ├── logo.svg

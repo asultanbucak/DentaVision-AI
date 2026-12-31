@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import glob
 import hashlib
 import html
@@ -149,6 +150,9 @@ class Rontgen:
     MIN_KENAR_PX: ClassVar[int] = 300
     BULANIKLIK_ESIGI: ClassVar[float] = 12.0
     RENK_ESIGI: ClassVar[float] = 12.0
+    BENZERLIK_ESIGI: ClassVar[float] = 0.25
+    BENZEMIYOR_MESAJI: ClassVar[str] = ("Bu görüntü panoramik diş röntgenine benzemiyor. Doğru dosyayı yüklediğinizden "
+                                        "emin olun; analiz sonuçları anlamsız olabilir.")
 
     def __init__(self, dosyaYolu: str, veri: Optional[bytes] = None, gorunen_ad: Optional[str] = None):
         self.dosyaYolu = dosyaYolu
@@ -202,7 +206,12 @@ class Rontgen:
                 "Dosya açılamadı. Dosya bozuk olabilir veya gerçekten bir görüntü dosyası değil.")
         return self
 
-    def dogrula(self, hataYoneticisi: Optional[HataYoneticisi] = None) -> list[dict]:
+    @classmethod
+    def benzemiyor(cls, benzerlik: Optional[float]) -> bool:
+        return benzerlik is not None and benzerlik < cls.BENZERLIK_ESIGI
+
+    def dogrula(self, hataYoneticisi: Optional[HataYoneticisi] = None,
+                benzerlik: Optional[float] = None) -> list[dict]:
         if self.goruntu is None:
             self.yukle()
         hy = hataYoneticisi or HataYoneticisi()
@@ -235,7 +244,10 @@ class Rontgen:
         rgb = np.asarray(self.goruntu, dtype=np.int16)
         renk_farki = float(np.mean(np.abs(rgb[..., 0] - rgb[..., 1])) +
                            np.mean(np.abs(rgb[..., 1] - rgb[..., 2])))
-        if renk_farki > self.RENK_ESIGI:
+        if self.benzemiyor(benzerlik):
+            hy.bildir(HataTuru.DUSUK_KALITE, self.BENZEMIYOR_MESAJI)
+            k.append({"kontrol": "Röntgen görünümü", "durum": "uyari", "detay": "Panoramik röntgene benzemiyor"})
+        elif renk_farki > self.RENK_ESIGI:
             hy.bildir(HataTuru.DUSUK_KALITE,
                       "Görüntü renkli. Panoramik röntgenler genellikle gri tonludur; "
                       "doğru dosyayı yüklediğinizden emin olun.")
@@ -371,10 +383,13 @@ def isaretli_goruntu(goruntu: Image.Image, bulgular: list[Bulgu], etiket_stili: 
 class AnalizServisi:
 
     IOU_ESIGI: ClassVar[float] = 0.50
+    KONTROL_DOSYASI: ClassVar[str] = "rontgen_kontrol.npz"
 
     def __init__(self, model_yolu: str):
         self.model_yolu = model_yolu
         self.model = None
+        self._kontrol_agi = None
+        self._kontrol: Optional[tuple[np.ndarray, float]] = None
 
     def modeliYukle(self) -> "AnalizServisi":
         if not os.path.exists(self.model_yolu):
@@ -394,7 +409,44 @@ class AnalizServisi:
                 HataTuru.MODEL_UYUMSUZ,
                 "best.pt bu uygulama için eğitilmiş 14 sınıflı DentaVision modeli değil.")
         self.model = model
+        # Analizle aynı anda çalışabilmesi için kontrol, modelin ayrı bir kopyasını kullanır.
+        self._kontrol_agi = copy.deepcopy(model.model).float().eval()
+        self._kontrol = self._kontrolYukle()
         return self
+
+    def modelOzeti(self) -> str:
+        return hashlib.sha1(Path(self.model_yolu).read_bytes()).hexdigest()
+
+    def _kontrolYukle(self) -> Optional[tuple[np.ndarray, float]]:
+        yol = Path(self.model_yolu).with_name(self.KONTROL_DOSYASI)
+        if not yol.exists():
+            return None
+        with np.load(yol) as d:
+            # Ağırlıklar yalnızca birlikte eğitildikleri best.pt ile geçerlidir.
+            return (d["agirlik"], float(d["sabit"])) if str(d["model"]) == self.modelOzeti() else None
+
+    def ozellikCikar(self, goruntu: Image.Image) -> np.ndarray:
+        import torch
+        gri = np.array(goruntu.convert("L"))
+        dolu = gri > 12
+        satir, sutun = np.where(dolu.mean(1) > 0.1)[0], np.where(dolu.mean(0) > 0.1)[0]
+        if len(satir) > 20 and len(sutun) > 20:  # röntgenin çevresindeki siyah kenarları at
+            gri = gri[satir[0]:satir[-1] + 1, sutun[0]:sutun[-1] + 1]
+        gri = cv2.resize(gri, (640, 640), interpolation=cv2.INTER_AREA)
+        girdi = torch.from_numpy(gri).float().div(255).expand(1, 3, 640, 640)
+        with torch.no_grad():
+            return self._kontrol_agi.predict(girdi, embed=[len(self._kontrol_agi.model) - 2])[0].numpy()
+
+    def rontgenBenzerligi(self, rontgen: Rontgen) -> Optional[float]:
+        """Görüntünün panoramik röntgene benzerliği (0-1); kontrol kullanılamıyorsa None."""
+        if self.model is None:
+            self.modeliYukle()
+        if self._kontrol is None:
+            return None
+        if rontgen.goruntu is None:
+            rontgen.yukle()
+        agirlik, sabit = self._kontrol
+        return float(1 / (1 + np.exp(-(self.ozellikCikar(rontgen.goruntu) @ agirlik + sabit))))
 
     @property
     def sinif_adlari(self) -> dict[int, str]:

@@ -174,6 +174,11 @@ def analiz_calistir(_rontgen: Rontgen, kimlik: str, model_imzasi: str, guven: fl
     return servis.analizEt(_rontgen, guven, cakisma_temizle, secili_bulgular)
 
 
+@st.cache_data(show_spinner=False, max_entries=30)
+def benzerlik_hesapla(_rontgen: Rontgen, kimlik: str, model_imzasi: str):
+    return servis.rontgenBenzerligi(_rontgen)
+
+
 def rontgeni_temizle() -> None:
     st.session_state.rontgen = None
     st.session_state.analiz = None
@@ -249,14 +254,14 @@ if sayfa == "Röntgen Yükle":
             if rontgen is None:
                 h('<div class="kontrol"><span><span class="ik uyari">…</span>Röntgen bekleniyor</span></div>')
             else:
-                kontroller = rontgen.dogrula(hy)
+                kontroller = rontgen.dogrula(hy, benzerlik_hesapla(rontgen, rontgen.kimlik, MODEL_IMZASI))
                 simge = {"ok": "✓", "uyari": "!"}
                 h("".join(f'<div class="kontrol"><span><span class="ik {c["durum"]}">{simge.get(c["durum"], "!")}'
                           f'</span>{c["kontrol"]}</span></div>' for c in kontroller))
                 for u in hy.uyarilar:
                     st.warning(u.mesaj)
-                h('<div class="yasal">Bu kontrol yalnızca görüntü kalitesine bakar; '
-                  'dosyanın gerçekten bir diş röntgeni olduğunu doğrulamaz.</div>')
+                h('<div class="yasal">Bu kontrol otomatik bir tahmindir; '
+                  'dosyanın gerçekten bir diş röntgeni olduğunu garanti etmez.</div>')
             st.write("")
             st.button("🔍  Analiz Et", type="primary", disabled=rontgen is None,
                       on_click=sayfaya_git, args=("Analiz Et",))
@@ -280,6 +285,8 @@ elif sayfa == "Analiz Et":
             st.error(f"**{hata.hataTuru.value}:** {hata.mesaj}")
         else:
             st.session_state.analiz = bulgular
+            if Rontgen.benzemiyor(benzerlik_hesapla(rontgen, rontgen.kimlik, MODEL_IMZASI)):
+                st.warning(Rontgen.BENZEMIYOR_MESAJI)
             isaretli = isaretli_goruntu(rontgen.goruntu, bulgular, ETIKET_STILI)
 
             sayim = {}
